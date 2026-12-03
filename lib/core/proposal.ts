@@ -12,6 +12,8 @@ export const matchProposalSchema = z.object({
   txnDate: z.string(),
   txnPayee: z.string(),
   memo: z.string(),
+  /** Absent on proposals stored before amount-only matching; read as 'amazon-payee' */
+  matchBasis: z.optional(z.enum(['amazon-payee', 'amount-only'])),
   /** When present, applying also turns the transaction into a split */
   splits: z.optional(z.array(z.object({ amount: z.number(), memo: z.string() }))),
 });

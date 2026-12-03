@@ -51,8 +51,8 @@ describe('matchCharges', () => {
   ];
   const matches = matchCharges(charges, txns);
 
-  it('four matches', () => {
-    expect(matches.length).toBe(4);
+  it('five matches', () => {
+    expect(matches.length).toBe(5);
   });
   it('A matched to t1', () => {
     expect(
@@ -61,8 +61,13 @@ describe('matchCharges', () => {
       ),
     ).toBe(true);
   });
-  it('C unmatched (payee filter)', () => {
-    expect(matches.some((match) => match.charge.orderId === 'C')).toBe(false);
+  it('A matched by Amazon payee', () => {
+    expect(matches.find((match) => match.charge.orderId === 'A')?.basis).toBe('amazon-payee');
+  });
+  it('C matched to a non-Amazon payee by amount only', () => {
+    const found = matches.find((match) => match.charge.orderId === 'C');
+    expect(found?.txn.id).toBe('t3');
+    expect(found?.basis).toBe('amount-only');
   });
   it('split shipment: both D charges matched', () => {
     expect(matches.filter((match) => match.charge.orderId === 'D').length).toBe(
@@ -82,6 +87,41 @@ describe('matchCharges', () => {
     expect(
       matchCharges([charge('E', '2026-06-12', 10)], [blankMemo]),
     ).toHaveLength(1);
+  });
+  it('prefers an Amazon payee over a nearer non-Amazon payee', () => {
+    const found = matchCharges(
+      [charge('E', '2026-06-12', 10)],
+      [txn('other', '2026-06-12', -10000, '****-****'), txn('amzn', '2026-06-15', -10000, 'Amazon.com')],
+    );
+    expect(found.map((match) => [match.txn.id, match.basis])).toEqual([['amzn', 'amazon-payee']]);
+  });
+  it('leaves a non-Amazon transaction to a later charge when an Amazon payee took the first', () => {
+    const found = matchCharges(
+      [charge('E', '2026-06-12', 10), charge('F', '2026-06-13', 10)],
+      [txn('amzn', '2026-06-14', -10000, 'Amazon.com'), txn('other', '2026-06-13', -10000, '****-****')],
+    );
+    expect(found.map((match) => [match.charge.orderId, match.txn.id, match.basis])).toEqual([
+      ['E', 'amzn', 'amazon-payee'],
+      ['F', 'other', 'amount-only'],
+    ]);
+  });
+  it('skips a non-Amazon transaction that already has a memo', () => {
+    const found = matchCharges(
+      [charge('E', '2026-06-12', 10)],
+      [txn('other', '2026-06-13', -10000, '****-****', 'Groceries')],
+    );
+    expect(found).toHaveLength(0);
+  });
+  it('matches a non-Amazon refund inflow by amount only', () => {
+    const found = matchRefunds(
+      [charge('E', '2026-06-12', 10)],
+      [txn('other', '2026-06-13', 10000, '****-****')],
+    );
+    expect(found.map((match) => match.basis)).toEqual(['amount-only']);
+  });
+  it('never matches an empty payee', () => {
+    const emptyPayee = txn('t8', '2026-06-13', -10000, '');
+    expect(matchCharges([charge('E', '2026-06-12', 10)], [emptyPayee])).toHaveLength(0);
   });
   it('never matches a null payee', () => {
     const noPayee = txn('t8', '2026-06-13', -10000, null);

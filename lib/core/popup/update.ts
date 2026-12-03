@@ -28,6 +28,17 @@ export function pendingIds(sync: SyncState): string[] {
   return sync.proposals.map((proposal) => proposal.txnId).filter((txnId) => !applied.has(txnId));
 }
 
+/** Amount-only matches start unchecked: the payee does not name Amazon, so
+ * the user confirms each one. */
+function defaultSelection(sync: SyncState): Set<string> {
+  const applied = new Set(sync.appliedTxnIds);
+  return new Set(
+    sync.proposals
+      .filter((proposal) => proposal.matchBasis !== 'amount-only' && !applied.has(proposal.txnId))
+      .map((proposal) => proposal.txnId),
+  );
+}
+
 export function scanReadiness(model: ReadyModel): Readiness {
   if (isBusy(model.sync)) return { kind: 'busy' };
   if (!model.ynabConnected) return { kind: 'blocked', reason: missingSetupMessage(false) };
@@ -54,7 +65,7 @@ export function applyReadiness(model: ReadyModel): Readiness {
 function reconcileSelection(model: ReadyModel): ReadyModel {
   const pending = pendingIds(model.sync);
   if (model.sync.lastScanAt !== model.selectionScanAt) {
-    return { ...model, selection: new Set(pending), selectionScanAt: model.sync.lastScanAt };
+    return { ...model, selection: defaultSelection(model.sync), selectionScanAt: model.sync.lastScanAt };
   }
   return { ...model, selection: new Set(pending.filter((txnId) => model.selection.has(txnId))) };
 }

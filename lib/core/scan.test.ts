@@ -97,7 +97,7 @@ describe('matchScan', () => {
     expect(result.orderIdsToFetch).toEqual(['111-A', '111-B', '111-A']);
   });
 
-  it('builds scanDebug with the raw lists and Amazon candidates only', () => {
+  it('builds scanDebug with the raw lists, Amazon candidates, and other payees at an entry amount', () => {
     expect(result.scanDebug.charges).toBe(charges);
     expect(result.scanDebug.credits).toBe(credits);
     expect(result.scanDebug.candidates).toEqual([
@@ -107,6 +107,7 @@ describe('matchScan', () => {
       { id: 't-refund-digital', date: '2026-06-14', amount: 4000, payee: 'Amazon.com', hasMemo: false },
       { id: 't-refund-a', date: '2026-06-15', amount: 20000, payee: 'Amazon.com', hasMemo: false },
       { id: 't-memo', date: '2026-06-15', amount: -99000, payee: 'Amazon.com', hasMemo: true },
+      { id: 't-grocer', date: '2026-06-15', amount: -20000, payee: 'Grocer', hasMemo: false },
     ]);
   });
 
@@ -192,6 +193,29 @@ describe('buildScanResult', () => {
   it('recovers the original category for a refund', () => {
     expect(result.proposals[2]?.memo).toBe('Refund: Thing → was: Home [111-R]');
     expect(result.proposals[2]).not.toHaveProperty('splits');
+  });
+
+  it('marks Amazon-payee proposals with their match basis', () => {
+    expect(result.proposals.map((proposal) => proposal.matchBasis)).toEqual([
+      'amazon-payee',
+      'amazon-payee',
+      'amazon-payee',
+      'amazon-payee',
+    ]);
+  });
+
+  it('marks a proposal on a non-Amazon payee as amount-only', () => {
+    const masked = [txn('t-masked', '2026-06-11', -20000, '****-****')];
+    const amountOnly = buildScanResult({
+      matches: matchScan({ charges: [charge('111-A', '2026-06-10', 20)], credits: [], transactions: masked, maxDays: 7 }),
+      orders,
+      transactions: masked,
+      maxDays: 7,
+      captures: [],
+    });
+    expect(amountOnly.proposals.map((proposal) => [proposal.txnId, proposal.txnPayee, proposal.matchBasis])).toEqual([
+      ['t-masked', '****-****', 'amount-only'],
+    ]);
   });
 
   it('omits the category suffix when no original is in range', () => {

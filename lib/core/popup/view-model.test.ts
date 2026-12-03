@@ -168,6 +168,16 @@ describe('match list', () => {
     ]);
   });
 
+  it('names the payee on an amount-only row', () => {
+    const sync = scannedSync({
+      proposals: [proposal({ txnId: 'txn-1', txnPayee: '****-****', matchBasis: 'amount-only' })],
+    });
+    expect(scannedView({ sync, selection: new Set<string>() }).rows[0]).toMatchObject({
+      meta: 'amount match only, YNAB payee "****-****"',
+      checked: false,
+    });
+  });
+
   it('checks check-all when every pending row is checked', () => {
     expect(scannedView().checkAll).toEqual({ checked: true, indeterminate: false, disabled: false });
   });

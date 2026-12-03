@@ -36,6 +36,10 @@ export function budgetMismatchMessage(scanBudgetName: string | null, currentBudg
   return `These matches are from ${source}. Scan again to match against ${currentBudgetName}.`;
 }
 
+export function amountOnlyNote(payee: string): string {
+  return `amount match only, YNAB payee "${payee}"`;
+}
+
 export function applyButtonLabel(selected: number): string {
   return `Apply ${countOf(selected, 'memo', 'memos')} to YNAB`;
 }

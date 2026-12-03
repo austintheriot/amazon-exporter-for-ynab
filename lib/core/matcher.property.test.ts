@@ -100,6 +100,17 @@ describe.each(matchers)('$name properties', ({ match, sign }) => {
   );
 
   it.prop([scenarioArb])(
+    'labels each match by whether the payee is Amazon',
+    ({ charges, transactions, maxDays }) => {
+      for (const found of match(charges, transactions, maxDays)) {
+        const amazon = SPEC_AMAZON_PAYEE.test(found.txn.payee_name ?? '');
+        expect(found.basis).toBe(amazon ? 'amazon-payee' : 'amount-only');
+        expect((found.txn.payee_name ?? '').trim()).not.toBe('');
+      }
+    },
+  );
+
+  it.prop([scenarioArb])(
     'leaves no unmatched entry with an unclaimed qualifying transaction',
     ({ charges, transactions, maxDays }) => {
       const found = match(charges, transactions, maxDays);
@@ -112,7 +123,7 @@ describe.each(matchers)('$name properties', ({ match, sign }) => {
           return (
             !claimedIds.has(transaction.id) &&
             transaction.amount === sign * Math.round(entry.amount * 1000) &&
-            SPEC_AMAZON_PAYEE.test(transaction.payee_name ?? '') &&
+            (transaction.payee_name ?? '').trim() !== '' &&
             (transaction.memo ?? '').trim() === '' &&
             diff >= -1 &&
             diff <= maxDays

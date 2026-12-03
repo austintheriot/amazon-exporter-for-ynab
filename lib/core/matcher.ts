@@ -14,9 +14,21 @@ export function isAmazonPayee(name: string | null | undefined): boolean {
   return AMAZON_PAYEE_PATTERN.test(name ?? '');
 }
 
+/** How a YNAB transaction was tied to an Amazon entry: by an Amazon payee
+ * name plus amount, or by amount alone on a transaction whose payee does not
+ * name Amazon (a masked card descriptor such as `****-****`). */
+export type MatchBasis = 'amazon-payee' | 'amount-only';
+
 export interface ChargeMatch {
   charge: AmazonCharge;
   txn: YnabTransaction;
+  basis: MatchBasis;
+}
+
+export interface ClaimedMatch {
+  charge: AmazonCharge;
+  candidateId: string;
+  basis: MatchBasis;
 }
 
 /** Append the order ID and cap at YNAB's memo length, truncating the body
@@ -116,9 +128,17 @@ export function toMatchCandidate(transaction: YnabTransaction): MatchCandidate {
   };
 }
 
+function isOpen(candidate: MatchCandidate, sign: -1 | 1): boolean {
+  return Math.sign(candidate.amount) === sign && !candidate.hasMemo;
+}
+
 export function isEligible(candidate: MatchCandidate, sign: -1 | 1): boolean {
+  return isOpen(candidate, sign) && isAmazonPayee(candidate.payee);
+}
+
+export function isAmountOnlyEligible(candidate: MatchCandidate, sign: -1 | 1): boolean {
   return (
-    Math.sign(candidate.amount) === sign && isAmazonPayee(candidate.payee) && !candidate.hasMemo
+    isOpen(candidate, sign) && candidate.payee.trim() !== '' && !isAmazonPayee(candidate.payee)
   );
 }
 
@@ -127,25 +147,16 @@ export function withinWindow(entryDate: string, candidateDate: string, maxDaysAf
   return diff >= -1 && diff <= maxDaysAfter;
 }
 
-/**
- * One-to-one matching of Amazon amounts to YNAB transactions by exact amount
- * within a date window. Transactions that already have a memo are left
- * alone. Ambiguity resolves to the closest date; each transaction is claimed
- * once. `sign` selects outflows (-1, charges) or inflows (1, refunds).
- */
-export function claimMatches(
+function claimNearest(
   entries: AmazonCharge[],
-  candidates: MatchCandidate[],
+  eligible: MatchCandidate[],
+  claimed: Set<string>,
   maxDaysAfter: number,
   sign: -1 | 1,
-): { charge: AmazonCharge; candidateId: string }[] {
-  const eligible = candidates.filter((candidate) => isEligible(candidate, sign));
-  const claimed = new Set<string>();
+): { matches: { charge: AmazonCharge; candidateId: string }[]; unmatched: AmazonCharge[] } {
   const matches: { charge: AmazonCharge; candidateId: string }[] = [];
-
-  for (const entry of [...entries].sort((left, right) =>
-    left.date.localeCompare(right.date),
-  )) {
+  const unmatched: AmazonCharge[] = [];
+  for (const entry of entries) {
     const wantAmount = sign * Math.round(entry.amount * 1000);
     const found = eligible
       .filter(
@@ -161,12 +172,51 @@ export function claimMatches(
       );
 
     const best = found[0];
-    if (!best) continue;
+    if (!best) {
+      unmatched.push(entry);
+      continue;
+    }
     claimed.add(best.id);
     matches.push({ charge: entry, candidateId: best.id });
   }
+  return { matches, unmatched };
+}
 
-  return matches;
+/**
+ * One-to-one matching of Amazon amounts to YNAB transactions by exact amount
+ * within a date window. Transactions that already have a memo are left
+ * alone. Ambiguity resolves to the closest date; each transaction is claimed
+ * once. `sign` selects outflows (-1, charges) or inflows (1, refunds).
+ *
+ * Amazon-named payees are claimed first. Entries still unmatched then try
+ * transactions with any other non-blank payee, by amount alone.
+ */
+export function claimMatches(
+  entries: AmazonCharge[],
+  candidates: MatchCandidate[],
+  maxDaysAfter: number,
+  sign: -1 | 1,
+): ClaimedMatch[] {
+  const claimed = new Set<string>();
+  const sorted = [...entries].sort((left, right) => left.date.localeCompare(right.date));
+  const byPayee = claimNearest(
+    sorted,
+    candidates.filter((candidate) => isEligible(candidate, sign)),
+    claimed,
+    maxDaysAfter,
+    sign,
+  );
+  const byAmount = claimNearest(
+    byPayee.unmatched,
+    candidates.filter((candidate) => isAmountOnlyEligible(candidate, sign)),
+    claimed,
+    maxDaysAfter,
+    sign,
+  );
+  return [
+    ...byPayee.matches.map((match) => ({ ...match, basis: 'amazon-payee' as const })),
+    ...byAmount.matches.map((match) => ({ ...match, basis: 'amount-only' as const })),
+  ];
 }
 
 function matchByAmount(
@@ -179,9 +229,9 @@ function matchByAmount(
     [...transactions].reverse().map((transaction) => [transaction.id, transaction]),
   );
   return claimMatches(entries, transactions.map(toMatchCandidate), maxDaysAfter, sign).flatMap(
-    ({ charge, candidateId }) => {
+    ({ charge, candidateId, basis }) => {
       const txn = byId.get(candidateId);
-      return txn ? [{ charge, txn }] : [];
+      return txn ? [{ charge, txn, basis }] : [];
     },
   );
 }

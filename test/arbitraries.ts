@@ -42,6 +42,11 @@ const amazonPayeeArb = fc.constantFrom(
   'amzn.com/bill',
 );
 
+const payeeArb = fc.oneof(
+  { weight: 3, arbitrary: amazonPayeeArb },
+  { weight: 1, arbitrary: fc.constantFrom<string | null>('****-****', 'Costco', '', null) },
+);
+
 const blankMemoArb = fc.constantFrom<string | null | undefined>(
   null,
   undefined,
@@ -55,7 +60,7 @@ export const transactionArb: fc.Arbitrary<YnabTransaction> = fc.record({
   amount: fc
     .tuple(dollarsArb, fc.constantFrom(-1, 1))
     .map(([dollars, sign]) => sign * Math.round(dollars * 1000)),
-  payee_name: amazonPayeeArb,
+  payee_name: payeeArb,
   memo: blankMemoArb,
   category_name: fc.constant(null),
 });

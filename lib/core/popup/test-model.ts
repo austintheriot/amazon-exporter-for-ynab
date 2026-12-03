@@ -14,6 +14,7 @@ export const proposal = (overrides: Partial<MatchProposal> = {}): MatchProposal 
   txnDate: '2026-10-21',
   txnPayee: 'Amazon.com',
   memo: 'USB-C cable [111-0000000-0000001]',
+  matchBasis: 'amazon-payee',
   ...overrides,
 });
 

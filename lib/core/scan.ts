@@ -59,11 +59,19 @@ export function matchScan(input: {
   maxDays: number;
 }): ScanMatches {
   const { charges, credits, transactions, maxDays } = input;
+  const entryAmounts = new Set([
+    ...charges.map((entry) => -Math.round(entry.amount * 1000)),
+    ...credits.map((entry) => Math.round(entry.amount * 1000)),
+  ]);
   const scanDebug: ScanDebug = {
     charges,
     credits,
     candidates: transactions
-      .filter((transaction) => isAmazonPayee(transaction.payee_name))
+      .filter(
+        (transaction) =>
+          isAmazonPayee(transaction.payee_name) ||
+          (!!transaction.payee_name?.trim() && entryAmounts.has(transaction.amount)),
+      )
       .map((transaction) => ({
         id: transaction.id,
         date: transaction.date,
@@ -104,6 +112,7 @@ function chargeProposal(match: ChargeMatch, order: AmazonOrder): MatchProposal {
     txnId: txn.id,
     txnDate: txn.date,
     txnPayee: txn.payee_name ?? '',
+    matchBasis: match.basis,
     memo: buildMemo(itemNames(order), charge.orderId),
     splits: alreadySplit ? undefined : (buildSplits(order, charge.amount) ?? undefined),
   };
@@ -126,6 +135,7 @@ function refundProposal(
     txnId: txn.id,
     txnDate: txn.date,
     txnPayee: txn.payee_name ?? '',
+    matchBasis: match.basis,
     memo: buildRefundMemo(order, credit.amount, original?.category_name ?? null),
   };
 }

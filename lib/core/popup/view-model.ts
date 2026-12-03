@@ -1,4 +1,5 @@
 import {
+  amountOnlyNote,
   applyButtonLabel,
   BUDGETS_FAILED,
   countsLine,
@@ -124,6 +125,7 @@ function ynabView(model: ReadyModel): YnabView {
 function matchRow(proposal: MatchProposal, applied: boolean, checked: boolean): MatchRow {
   const verb = proposal.kind === 'refund' ? 'refunded' : 'charged';
   const meta = [
+    ...(proposal.matchBasis === 'amount-only' ? [amountOnlyNote(proposal.txnPayee)] : []),
     ...(proposal.splits ? [`split into ${String(proposal.splits.length)} parts`] : []),
     ...(applied ? ['written'] : []),
   ];

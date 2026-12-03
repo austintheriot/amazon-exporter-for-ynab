@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Effect, Model, Msg, ReadyModel } from './model';
-import { bootSnapshot, NOW, readyModel, scannedSync, syncWith } from './test-model';
+import { bootSnapshot, NOW, proposal, readyModel, scannedSync, syncWith } from './test-model';
 import { isBusy, pendingIds, update } from './update';
 
 function ready(model: Model): ReadyModel {
@@ -151,6 +151,35 @@ describe('sync state and selection', () => {
     const model = scanned({ selection: new Set(['txn-1']) });
     const sync = scannedSync({ lastScanAt: '2026-10-27T11:30:00.000Z' });
     expect([...step(model, { type: 'syncStateChanged', sync })[0].selection]).toEqual(['txn-1', 'txn-2']);
+  });
+
+  it('leaves amount-only matches unchecked after a new scan', () => {
+    const model = scanned({ selection: new Set(['txn-1']) });
+    const sync = scannedSync({
+      lastScanAt: '2026-10-27T11:30:00.000Z',
+      proposals: [
+        proposal({ txnId: 'txn-1' }),
+        proposal({ txnId: 'txn-2', txnPayee: '****-****', matchBasis: 'amount-only' }),
+      ],
+    });
+    expect([...step(model, { type: 'syncStateChanged', sync })[0].selection]).toEqual(['txn-1']);
+  });
+
+  it('checks a stored proposal with no match basis after a new scan', () => {
+    const legacy = proposal({ txnId: 'txn-1', matchBasis: undefined });
+    const sync = scannedSync({ lastScanAt: '2026-10-27T11:30:00.000Z', proposals: [legacy] });
+    expect([...step(scanned(), { type: 'syncStateChanged', sync })[0].selection]).toEqual(['txn-1']);
+  });
+
+  it('check all includes amount-only matches', () => {
+    const sync = scannedSync({
+      proposals: [
+        proposal({ txnId: 'txn-1' }),
+        proposal({ txnId: 'txn-2', matchBasis: 'amount-only' }),
+      ],
+    });
+    const [next] = step(scanned({ sync, selection: new Set(['txn-1']) }), { type: 'allToggled' });
+    expect([...next.selection].sort()).toEqual(['txn-1', 'txn-2']);
   });
 
   it('keeps the selection for the same scan and drops applied rows', () => {
