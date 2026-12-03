@@ -152,6 +152,24 @@ describe('buildSplits properties', () => {
       expect(total).toBe(dollarsToOutflowMilliunits(chargeAmount));
     },
   );
+
+  it.prop([pricedOrderArb])(
+    'gives each item its price plus a share of the remainder within one cent of proportional',
+    (order) => {
+      const splits = buildSplits(order, order.total);
+      if (splits === null) return;
+      const priceCents = order.items.map((item) => Math.round((item.price ?? 0) * 100));
+      const itemCents = priceCents.reduce((sum, cents) => sum + cents, 0);
+      const remainderCents = Math.round(order.total * 100) - itemCents;
+      expect(splits.map((split) => split.memo)).toEqual(order.items.map((item) => item.name.slice(0, MEMO_MAX_LENGTH)));
+      splits.forEach((split, index) => {
+        const exactShare = (remainderCents * (priceCents[index] ?? 0)) / itemCents;
+        const shareCents = -split.amount / 10 - (priceCents[index] ?? 0);
+        expect(Math.abs(shareCents - exactShare)).toBeLessThan(1);
+        expect(Math.abs(split.amount) % 10).toBe(0);
+      });
+    },
+  );
 });
 
 describe('memo properties', () => {

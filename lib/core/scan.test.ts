@@ -178,9 +178,8 @@ describe('buildScanResult', () => {
     const [first] = result.proposals;
     expect(first?.memo).toBe('Widget, Gadget [111-A]');
     expect(first?.splits).toEqual([
-      { amount: -12000, memo: 'Widget' },
-      { amount: -7000, memo: 'Gadget' },
-      { amount: -1000, memo: 'Tax & shipping' },
+      { amount: -12630, memo: 'Widget' },
+      { amount: -7370, memo: 'Gadget' },
     ]);
   });
 

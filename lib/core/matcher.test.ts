@@ -231,13 +231,31 @@ describe('findOriginalTransaction', () => {
 
 describe('buildSplits', () => {
   const [firstItem] = refundOrder.items;
-  it('splits: item amounts plus tax remainder', () => {
+  it('splits: tax spread across items in proportion to price', () => {
     const splits = buildSplits(refundOrder, 67.39);
-    expect(splits?.length).toBe(3);
-    expect(splits?.map((split) => split.amount)).toEqual([
-      -49990, -12990, -4410,
-    ]);
-    expect(splits?.[2]?.memo).toBe('Tax & shipping');
+    expect(splits?.map((split) => split.amount)).toEqual([-53490, -13900]);
+    expect(splits?.map((split) => split.memo)).toEqual(
+      refundOrder.items.map((item) => item.name),
+    );
+  });
+  it('splits: leftover cents go to the largest fractional shares', () => {
+    const splits = buildSplits(
+      {
+        ...refundOrder,
+        total: 3.01,
+        items: [
+          { name: 'A', price: 1 },
+          { name: 'B', price: 1 },
+          { name: 'C', price: 1 },
+        ],
+      },
+      3.01,
+    );
+    expect(splits?.map((split) => split.amount)).toEqual([-1010, -1000, -1000]);
+  });
+  it('splits: item prices only when the charge equals their sum', () => {
+    const splits = buildSplits({ ...refundOrder, total: 62.98 }, 62.98);
+    expect(splits?.map((split) => split.amount)).toEqual([-49990, -12990]);
   });
   it('splits sum to the charge', () => {
     const splits = buildSplits(refundOrder, 67.39);

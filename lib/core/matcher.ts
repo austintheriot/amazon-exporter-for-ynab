@@ -82,9 +82,32 @@ function hasPrice(item: AmazonItem): item is AmazonItem & { price: number } {
   return item.price !== null;
 }
 
-/** Per-item splits for a charge, plus a tax/shipping remainder. Only when the
- * charge covers the whole order and every item has a parsed price; returns
- * null otherwise (split shipments and unpriced invoices stay memo-only). */
+/** Split `totalCents` across `weights` in proportion, in whole cents, so the
+ * parts sum exactly. Largest remainder method: each part gets its floored
+ * share, and the leftover cents go to the largest fractional shares (earlier
+ * index wins a tie). */
+function apportionCents(totalCents: number, weights: number[]): number[] {
+  const weightSum = weights.reduce((sum, weight) => sum + weight, 0);
+  const exactShares = weights.map((weight) => (totalCents * weight) / weightSum);
+  const floors = exactShares.map(Math.floor);
+  const leftover = totalCents - floors.reduce((sum, cents) => sum + cents, 0);
+  const bonusIndexes = new Set(
+    exactShares
+      .map((share, index) => ({ index, fraction: share - Math.floor(share) }))
+      .sort((left, right) => right.fraction - left.fraction || left.index - right.index)
+      .slice(0, leftover)
+      .map(({ index }) => index),
+  );
+  return floors.map((cents, index) => cents + (bonusIndexes.has(index) ? 1 : 0));
+}
+
+const dollarsToCents = (dollars: number): number => Math.round(dollars * 100);
+
+/** Per-item splits for a charge. The charge minus the item prices (tax and
+ * shipping) is spread across the items in proportion to price, so each split
+ * carries its own share. Only when the charge covers the whole order and
+ * every item has a parsed price; returns null otherwise (split shipments and
+ * unpriced invoices stay memo-only). */
 export function buildSplits(
   order: AmazonOrder,
   chargeAmount: number,
@@ -94,16 +117,17 @@ export function buildSplits(
   const pricedItems = order.items.filter(hasPrice);
   if (pricedItems.length !== order.items.length) return null;
 
-  const splits: YnabSplit[] = pricedItems.map((item) => ({
-    amount: dollarsToOutflowMilliunits(item.price),
+  const priceCents = pricedItems.map((item) => dollarsToCents(item.price));
+  const itemCents = priceCents.reduce((sum, cents) => sum + cents, 0);
+  const remainderCents = dollarsToCents(chargeAmount) - itemCents;
+  if (remainderCents < 0) return null; // item prices exceed the charge: discount/promo, don't guess
+  if (itemCents === 0) return null;
+  const shareCents = apportionCents(remainderCents, priceCents);
+
+  return pricedItems.map((item, index) => ({
+    amount: dollarsToOutflowMilliunits(((priceCents[index] ?? 0) + (shareCents[index] ?? 0)) / 100),
     memo: item.name.length > MEMO_MAX_LENGTH ? item.name.slice(0, MEMO_MAX_LENGTH) : item.name,
   }));
-  const remainder =
-    dollarsToOutflowMilliunits(chargeAmount) -
-    splits.reduce((sum, s) => sum + s.amount, 0);
-  if (remainder > 0) return null; // item prices exceed the charge: discount/promo, don't guess
-  if (remainder < 0) splits.push({ amount: remainder, memo: 'Tax & shipping' });
-  return splits;
 }
 
 function daysBetween(a: string, b: string): number {
