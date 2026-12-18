@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AmazonCharge } from './amazon';
-import { decideAfterPage, finalizeCharges, oldestDate } from './paging';
+import { decideAfterPage, finalizeCharges, oldestDate, shouldCaptureTransactionsPage } from './paging';
 
 const baseInput = {
   page: 1,
@@ -10,7 +10,7 @@ const baseInput = {
   chargesSoFar: 3,
   sinceDate: '2025-01-01',
   limit: 100,
-  nextPageBody: 'next=1',
+  next: 'next=1',
   maxPages: 25,
 };
 
@@ -23,7 +23,7 @@ const charge = (date: string, orderId = `order-${date}`): AmazonCharge => ({
 
 describe('decideAfterPage', () => {
   it('fetches the next page when no stop condition applies', () => {
-    expect(decideAfterPage(baseInput)).toEqual({ kind: 'fetch-next', body: 'next=1' });
+    expect(decideAfterPage(baseInput)).toEqual({ kind: 'fetch-next', next: 'next=1' });
   });
 
   it('stops on an empty first page', () => {
@@ -48,13 +48,13 @@ describe('decideAfterPage', () => {
         oldestDateOnPage: null,
         chargesSoFar: 3,
       }),
-    ).toEqual({ kind: 'fetch-next', body: 'next=1' });
+    ).toEqual({ kind: 'fetch-next', next: 'next=1' });
   });
 
   it('does not stop as empty-first-page when page 1 has credits only', () => {
     expect(
       decideAfterPage({ ...baseInput, pageCharges: 0, pageCredits: 2, chargesSoFar: 0 }),
-    ).toEqual({ kind: 'fetch-next', body: 'next=1' });
+    ).toEqual({ kind: 'fetch-next', next: 'next=1' });
   });
 
   it('stops when charges so far exceed the limit', () => {
@@ -95,14 +95,7 @@ describe('decideAfterPage', () => {
   });
 
   it('stops on the last page when there is no next page body', () => {
-    expect(decideAfterPage({ ...baseInput, nextPageBody: null })).toEqual({
-      kind: 'stop',
-      reason: 'last-page',
-    });
-  });
-
-  it('treats an empty next page body as the last page', () => {
-    expect(decideAfterPage({ ...baseInput, nextPageBody: '' })).toEqual({
+    expect(decideAfterPage({ ...baseInput, next: null })).toEqual({
       kind: 'stop',
       reason: 'last-page',
     });
@@ -116,7 +109,7 @@ describe('decideAfterPage', () => {
   });
 
   it('prefers last-page over max-pages', () => {
-    expect(decideAfterPage({ ...baseInput, page: 25, nextPageBody: null })).toEqual({
+    expect(decideAfterPage({ ...baseInput, page: 25, next: null })).toEqual({
       kind: 'stop',
       reason: 'last-page',
     });
@@ -184,5 +177,26 @@ describe('oldestDate', () => {
     const charges = [charge('2025-03-01')];
     const credits = [charge('2025-01-15'), charge('2025-04-01')];
     expect(oldestDate([...charges, ...credits])).toBe('2025-01-15');
+  });
+});
+
+describe('shouldCaptureTransactionsPage', () => {
+  it('captures the page when paging stops because the page has no next link', () => {
+    expect(shouldCaptureTransactionsPage({ kind: 'stop', reason: 'last-page' })).toBe(true);
+  });
+
+  it('captures the page when the first page is empty', () => {
+    expect(shouldCaptureTransactionsPage({ kind: 'stop', reason: 'empty-first-page' })).toBe(true);
+  });
+
+  it.each(['past-cutoff', 'limit', 'max-pages'] as const)(
+    'does not capture when paging stops for %s',
+    (reason) => {
+      expect(shouldCaptureTransactionsPage({ kind: 'stop', reason })).toBe(false);
+    },
+  );
+
+  it('does not capture a page that has a next page', () => {
+    expect(shouldCaptureTransactionsPage({ kind: 'fetch-next', next: 'next=1' })).toBe(false);
   });
 });

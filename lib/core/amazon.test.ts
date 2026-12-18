@@ -216,13 +216,18 @@ describe('buildDebugCapture', () => {
   it('builds the transactions page entry', () => {
     expect(
       buildDebugCapture({
-        source: { kind: 'transactions-page' },
+        source: {
+          kind: 'transactions-page',
+          page: 1,
+          stopReason: 'last-page',
+          requestedUrl: TRANSACTIONS_URL,
+        },
         finalUrl: '',
         status: 200,
         html: '<p>none</p>',
       }),
     ).toEqual({
-      orderId: '(transactions page)',
+      orderId: '(transactions page 1, stopped: last-page)',
       requestedUrl: TRANSACTIONS_URL,
       finalUrl: '',
       status: 200,
@@ -230,9 +235,28 @@ describe('buildDebugCapture', () => {
     });
   });
 
+  it('records the URL the transactions page came from', () => {
+    const capture = buildDebugCapture({
+      source: {
+        kind: 'transactions-page',
+        page: 3,
+        stopReason: 'last-page',
+        requestedUrl: 'https://www.amazon.com/api',
+      },
+      ...response,
+      html: '{}',
+    });
+    expect(capture.requestedUrl).toBe('https://www.amazon.com/api');
+  });
+
   it('caps the HTML of the transactions page entry', () => {
     const capture = buildDebugCapture({
-      source: { kind: 'transactions-page' },
+      source: {
+        kind: 'transactions-page',
+        page: 1,
+        stopReason: 'empty-first-page',
+        requestedUrl: TRANSACTIONS_URL,
+      },
       ...response,
       html: 'y'.repeat(DEBUG_HTML_MAX + 5),
     });

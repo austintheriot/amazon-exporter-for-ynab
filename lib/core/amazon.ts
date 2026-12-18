@@ -1,5 +1,6 @@
 import { load, type CheerioAPI } from 'cheerio/slim';
 import { z } from 'zod/mini';
+import type { PageStopReason } from './paging';
 
 export const TRANSACTIONS_URL =
   'https://www.amazon.com/cpe/yourpayments/transactions';
@@ -54,7 +55,7 @@ export interface DebugCapture {
 }
 
 export type DebugCaptureSource =
-  | { kind: 'transactions-page' }
+  | { kind: 'transactions-page'; page: number; stopReason: PageStopReason; requestedUrl: string }
   | { kind: 'invoice'; orderId: string; requestedUrl: string };
 
 export function buildDebugCapture(input: {
@@ -66,7 +67,10 @@ export function buildDebugCapture(input: {
   const { source, finalUrl, status, html } = input;
   const origin =
     source.kind === 'transactions-page'
-      ? { orderId: '(transactions page)', requestedUrl: TRANSACTIONS_URL }
+      ? {
+          orderId: `(transactions page ${String(source.page)}, stopped: ${source.stopReason})`,
+          requestedUrl: source.requestedUrl,
+        }
       : { orderId: source.orderId, requestedUrl: source.requestedUrl };
   return { ...origin, finalUrl, status, html: html.slice(0, DEBUG_HTML_MAX) };
 }
@@ -89,8 +93,9 @@ export function isOrderNotFoundPage($: CheerioAPI): boolean {
 // --- Transactions page ---
 
 /** Amazon serves two Transactions pages, chosen per account. The classic one
- * renders rows as markup; the redesigned one embeds them as JSON in
- * __NEXT_DATA__ and pages client-side, so only its first page is readable. */
+ * renders rows as markup; the redesigned one embeds its first page as JSON in
+ * __NEXT_DATA__ and loads later pages from the transactions API
+ * (see transactionsApi.ts). */
 export function parseTransactionsPage($: CheerioAPI): {
   charges: AmazonCharge[];
   credits: AmazonCharge[];
@@ -129,25 +134,33 @@ const transactionRowSchema = z.object({
   ),
 });
 
-function transactionRows(nextData: string): z.infer<typeof transactionRowSchema>[] {
+function transactionRows(nextData: string): unknown[] {
   const envelope = nextDataSchema.safeParse(JSON.parse(nextData));
   if (!envelope.success) return [];
-  const list =
-    envelope.data.props.pageProps.state.transactionResponseState.visibleTransactionResponse
-      .transactionList;
-  return list.flatMap((row) => {
-    const parsed = transactionRowSchema.safeParse(row);
-    return parsed.success ? [parsed.data] : [];
-  });
+  return envelope.data.props.pageProps.state.transactionResponseState.visibleTransactionResponse
+    .transactionList;
 }
 
 function parseTransactionsJson(nextData: string): {
   charges: AmazonCharge[];
   credits: AmazonCharge[];
 } {
+  return parseTransactionRows(transactionRows(nextData));
+}
+
+/** Rows share one shape in __NEXT_DATA__ and in the transactions API
+ * response; rows that do not parse are skipped. */
+export function parseTransactionRows(list: unknown[]): {
+  charges: AmazonCharge[];
+  credits: AmazonCharge[];
+} {
+  const rows = list.flatMap((row) => {
+    const parsed = transactionRowSchema.safeParse(row);
+    return parsed.success ? [parsed.data] : [];
+  });
   const charges: AmazonCharge[] = [];
   const credits: AmazonCharge[] = [];
-  for (const row of transactionRows(nextData)) {
+  for (const row of rows) {
     const amount = row.formattedAmount?.match(/\$([\d,]+\.\d{2})/)?.[1];
     const dateText = row.formattedDate?.match(LONG_DATE_PATTERN)?.[1];
     const date = dateText ? toIsoDate(dateText) : null;

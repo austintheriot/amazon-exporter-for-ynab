@@ -85,15 +85,22 @@ export const thousandsInvoiceHtml = `
   </table>
 </body></html>`;
 
-interface NextDataRow {
+export interface NextDataRow {
   formattedAmount: string;
   formattedDate?: string;
   orderDisplayString: string;
   status?: string;
 }
 
-export function buildNextDataHtml(rows: NextDataRow[]): string {
-  const transactionList = rows.map((row) => ({
+export interface NextDataPaging {
+  token?: string;
+  slateToken?: string;
+  lastEvaluatedPageKey?: string;
+  hasMore?: boolean;
+}
+
+export function buildTransactionRows(rows: NextDataRow[]): unknown[] {
+  return rows.map((row) => ({
     formattedAmount: row.formattedAmount,
     formattedDate: row.formattedDate,
     orderData: [{ orderDisplayString: row.orderDisplayString }],
@@ -103,12 +110,30 @@ export function buildNextDataHtml(rows: NextDataRow[]): string {
       paymentMethodNumber: { lastDigits: '1234' },
     },
   }));
+}
+
+export function buildNextDataHtml(rows: NextDataRow[], paging: NextDataPaging = {}): string {
+  const transactionList = buildTransactionRows(rows);
   const data = {
     props: {
       pageProps: {
+        ...(paging.token !== undefined && { token: paging.token }),
+        ...(paging.slateToken !== undefined && { slateToken: paging.slateToken }),
+        manageWalletRequest: {
+          requestContext: {
+            localeInfo: { locale: 'en_US' },
+            surfaceInfo: { clientApplicationType: 'browser', surfaceType: 'desktop' },
+            traceInfo: { requestId: 'REQ123' },
+          },
+        },
+        request: { applicationInstanceTraceId: 'APP123', locale: 'en_US' },
         state: {
           transactionResponseState: {
             visibleTransactionResponse: { transactionList },
+            ...(paging.hasMore !== undefined && { hasMore: paging.hasMore }),
+            ...(paging.lastEvaluatedPageKey !== undefined && {
+              lastEvaluatedPageKey: paging.lastEvaluatedPageKey,
+            }),
           },
         },
       },

@@ -1,6 +1,5 @@
 import { load } from 'cheerio/slim';
 import {
-  buildNextPageBody,
   buildDebugCapture,
   isOrderNotFoundPage,
   isSignInPage,
@@ -15,7 +14,13 @@ import {
 } from '../core/amazon';
 import { countOf } from '../core/copy';
 import { AmazonSessionError } from '../core/errors';
-import { decideAfterPage, finalizeCharges, oldestDate } from '../core/paging';
+import { decideAfterPage, finalizeCharges, oldestDate, shouldCaptureTransactionsPage } from '../core/paging';
+import {
+  buildTransactionsApiRequest,
+  nextTransactionsRequest,
+  parseTransactionsApiResponse,
+  type NextTransactionsRequest,
+} from '../core/transactionsApi';
 
 const FETCH_TIMEOUT_MS = 10_000;
 const DETAIL_CONCURRENCY = 4;
@@ -53,6 +58,92 @@ async function fetchPage(
   }
 }
 
+interface TransactionsPage {
+  charges: AmazonCharge[];
+  credits: AmazonCharge[];
+  next: NextTransactionsRequest | null;
+  requestedUrl: string;
+  fetched: FetchedPage;
+}
+
+function formPostInit(body: string): RequestInit {
+  return {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  };
+}
+
+async function fetchTransactionsHtmlPage(
+  formBody: string | null,
+  signal?: AbortSignal,
+): Promise<TransactionsPage> {
+  const fetched = await fetchPage(
+    TRANSACTIONS_URL,
+    formBody === null ? undefined : formPostInit(formBody),
+    signal,
+  );
+  const $ = load(fetched.text);
+  if (isSignInPage($)) {
+    throw new AmazonSessionError('Sign in to Amazon required');
+  }
+  return {
+    ...parseTransactionsPage($),
+    next: nextTransactionsRequest($),
+    requestedUrl: TRANSACTIONS_URL,
+    fetched,
+  };
+}
+
+function parseJsonOrNull(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/** A failed API page ends paging instead of failing the scan: the pages
+ * already read stay usable, and the debug capture keeps the error. */
+async function fetchTransactionsApiPage(
+  next: Extract<NextTransactionsRequest, { kind: 'api' }>,
+  signal?: AbortSignal,
+): Promise<TransactionsPage> {
+  const request = buildTransactionsApiRequest(next.session, next.cursor);
+  const ended = (fetched: FetchedPage): TransactionsPage => ({
+    charges: [],
+    credits: [],
+    next: null,
+    requestedUrl: request.url,
+    fetched,
+  });
+  let fetched: FetchedPage;
+  try {
+    fetched = await fetchPage(request.url, request.init, signal);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    return ended({ text: `Transactions API request failed: ${message}`, finalUrl: request.url, status: 0 });
+  }
+  const parsed = parseTransactionsApiResponse(parseJsonOrNull(fetched.text));
+  if (parsed === null) return ended(fetched);
+  return {
+    charges: parsed.charges,
+    credits: parsed.credits,
+    next: parsed.cursor === null ? null : { ...next, cursor: parsed.cursor },
+    requestedUrl: request.url,
+    fetched,
+  };
+}
+
+function fetchTransactionsPage(
+  next: NextTransactionsRequest | null,
+  signal?: AbortSignal,
+): Promise<TransactionsPage> {
+  if (next?.kind === 'api') return fetchTransactionsApiPage(next, signal);
+  return fetchTransactionsHtmlPage(next?.body ?? null, signal);
+}
+
 export interface FetchChargesOptions {
   /** Stop paginating once charges are older than this ISO date */
   sinceDate: string;
@@ -77,53 +168,42 @@ export async function fetchAmazonCharges({
   const all: AmazonCharge[] = [];
   const allCredits: AmazonCharge[] = [];
   const captures: DebugCapture[] = [];
-  let postBody: string | null = null;
+  let next: NextTransactionsRequest | null = null;
 
   for (let page = 1; ; page++) {
     onProgress?.(`Reading Amazon charges, page ${String(page)}…`);
-    const fetched = await fetchPage(
-      TRANSACTIONS_URL,
-      postBody === null
-        ? undefined
-        : {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: postBody,
-          },
-      signal,
-    );
-    const $ = load(fetched.text);
-    if (isSignInPage($)) {
-      throw new AmazonSessionError('Sign in to Amazon required');
-    }
-
-    const parsed = parseTransactionsPage($);
+    const current = await fetchTransactionsPage(next, signal);
     const decision = decideAfterPage({
       page,
-      pageCharges: parsed.charges.length,
-      pageCredits: parsed.credits.length,
-      oldestDateOnPage: oldestDate([...parsed.charges, ...parsed.credits]),
-      chargesSoFar: all.length + parsed.charges.length,
+      pageCharges: current.charges.length,
+      pageCredits: current.credits.length,
+      oldestDateOnPage: oldestDate([...current.charges, ...current.credits]),
+      chargesSoFar: all.length + current.charges.length,
       sinceDate,
       limit,
-      nextPageBody: buildNextPageBody($),
+      next: current.next,
       maxPages: MAX_TRANSACTION_PAGES,
     });
-    if (decision.kind === 'stop' && decision.reason === 'empty-first-page') {
+    if (decision.kind === 'stop' && shouldCaptureTransactionsPage(decision)) {
       captures.push(
         buildDebugCapture({
-          source: { kind: 'transactions-page' },
-          finalUrl: fetched.finalUrl,
-          status: fetched.status,
-          html: fetched.text,
+          source: {
+            kind: 'transactions-page',
+            page,
+            stopReason: decision.reason,
+            requestedUrl: current.requestedUrl,
+          },
+          finalUrl: current.fetched.finalUrl,
+          status: current.fetched.status,
+          html: current.fetched.text,
         }),
       );
-      break;
     }
-    all.push(...parsed.charges);
-    allCredits.push(...parsed.credits);
+    if (decision.kind === 'stop' && decision.reason === 'empty-first-page') break;
+    all.push(...current.charges);
+    allCredits.push(...current.credits);
     if (decision.kind === 'stop') break;
-    postBody = decision.body;
+    next = decision.next;
   }
 
   const { charges, credits } = finalizeCharges(all, allCredits, {
